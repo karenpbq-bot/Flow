@@ -96,6 +96,34 @@ def resumen():
     )
 
 
+@finanzas_bp.route('/emitir')
+def emitir():
+    periodo_norm, _, _ = _rango_periodo(request.args.get('periodo') or datetime.now().strftime('%Y-%m'))
+    flash('El módulo Emitir SUNAT está en preparación.', 'info')
+    return redirect(url_for('finanzas.resumen', periodo=periodo_norm))
+
+
+@finanzas_bp.route('/ingresos')
+def ingresos():
+    periodo_norm, _, _ = _rango_periodo(request.args.get('periodo') or datetime.now().strftime('%Y-%m'))
+    flash('El módulo de Ingresos está en preparación.', 'info')
+    return redirect(url_for('finanzas.resumen', periodo=periodo_norm))
+
+
+@finanzas_bp.route('/gastos')
+def gastos():
+    periodo_norm, _, _ = _rango_periodo(request.args.get('periodo') or datetime.now().strftime('%Y-%m'))
+    flash('El módulo de Gastos (con lector QR) será el siguiente en activarse.', 'info')
+    return redirect(url_for('finanzas.resumen', periodo=periodo_norm))
+
+
+@finanzas_bp.route('/catalogos')
+def catalogos():
+    periodo_norm, _, _ = _rango_periodo(request.args.get('periodo') or datetime.now().strftime('%Y-%m'))
+    flash('El módulo de Catálogos está en preparación.', 'info')
+    return redirect(url_for('finanzas.resumen', periodo=periodo_norm))
+
+
 @finanzas_bp.route('/configuracion', methods=['GET', 'POST'])
 def configuracion():
     empresa = _obtener_o_crear_empresa()
