@@ -1,0 +1,414 @@
+{% extends 'base.html' %}
+
+{% block title %}Gastos · Flow{% endblock %}
+
+{% block extra_head %}
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+    <div class="col-12 col-md-6">
+        <div class="card-panel p-3 d-flex justify-content-between align-items-center">
+            <div>
+                <div class="text-muted small fw-semibold">Total Gastos ({{ periodo_actual }})</div>
+                <div class="fs-4 fw-bold text-dark">S/ {{ "%.2f"|format(total_periodo) }}</div>
+            </div>
+            <span class="rounded-circle d-inline-flex align-items-center justify-content-center"
+                  style="width: 44px; height: 44px; background: #fee2e2; color: #b91c1c;">
+                <i class="fa-solid fa-receipt"></i>
+            </span>
+        </div>
+    </div>
+    <div class="col-12 col-md-6">
+        <div class="card-panel p-3 d-flex justify-content-between align-items-center">
+            <div>
+                <div class="text-muted small fw-semibold">IGV Crédito Fiscal ({{ periodo_actual }})</div>
+                <div class="fs-4 fw-bold" style="color: var(--flow-primario);">S/ {{ "%.2f"|format(igv_credito_periodo) }}</div>
+            </div>
+            <span class="rounded-circle d-inline-flex align-items-center justify-content-center"
+                  style="width: 44px; height: 44px; background: var(--flow-primario-suave); color: var(--flow-primario);">
+                <i class="fa-solid fa-percent"></i>
+            </span>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4">
+    <!-- Formulario + Lector QR -->
+    <div class="col-12 col-lg-5">
+        <div class="card-panel p-3 p-md-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h5 class="fw-bold mb-0"><i class="fa-solid fa-plus-circle me-1" style="color: var(--flow-primario);"></i> Registrar Gasto</h5>
+                <button type="button" id="btnToggleQR" class="btn btn-sm btn-outline-success rounded-pill px-3">
+                    <i class="fa-solid fa-qrcode me-1"></i> Escanear QR
+                </button>
+            </div>
+
+            <!-- Panel Lector QR -->
+            <div id="panelQR" class="border rounded-3 p-3 mb-3 d-none" style="background: #f9fafb;">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="small fw-bold text-dark">Lector QR Comprobante SUNAT</span>
+                    <button type="button" id="btnCerrarQR" class="btn-close btn-sm" aria-label="Cerrar"></button>
+                </div>
+
+                <div id="qrReaderBox" class="rounded-3 overflow-hidden mb-2" style="width: 100%;"></div>
+
+                <div class="d-flex flex-wrap gap-2 mb-2">
+                    <button type="button" id="btnIniciarCamara" class="btn btn-sm btn-success flex-grow-1">
+                        <i class="fa-solid fa-camera me-1"></i> Usar cámara
+                    </button>
+                    <label class="btn btn-sm btn-outline-success flex-grow-1 mb-0">
+                        <i class="fa-solid fa-image me-1"></i> Subir imagen QR
+                        <input type="file" id="inputArchivoQR" accept="image/*" class="d-none">
+                    </label>
+                </div>
+
+                <div class="input-group input-group-sm">
+                    <input type="text" id="inputTextoQR" class="form-control" placeholder="O pega aquí la cadena del QR (RUC|01|F001|...)">
+                    <button type="button" id="btnProcesarTextoQR" class="btn btn-success">Leer</button>
+                </div>
+                <div id="estadoQR" class="small mt-2 text-muted"></div>
+            </div>
+
+            <form method="POST" action="{{ url_for('finanzas.gastos', periodo=periodo_actual) }}">
+                <input type="hidden" name="origen_registro" id="origen_registro" value="Manual">
+                <input type="hidden" name="qr_raw" id="qr_raw" value="">
+
+                <div class="row g-2 mb-2">
+                    <div class="col-5">
+                        <label class="form-label small fw-semibold mb-1">RUC / DNI Proveedor</label>
+                        <input type="text" name="ruc_proveedor" id="ruc_proveedor" class="form-control" maxlength="11" placeholder="20100000001">
+                    </div>
+                    <div class="col-7">
+                        <label class="form-label small fw-semibold mb-1">Razón Social / Nombre</label>
+                        <input type="text" name="razon_social_proveedor" id="razon_social_proveedor" class="form-control" list="listaProveedores" placeholder="Nombre del proveedor" required>
+                        <datalist id="listaProveedores">
+                            {% for p in proveedores %}
+                            <option value="{{ p.razon_social }}">{{ p.numero_doc }}</option>
+                            {% endfor %}
+                        </datalist>
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1">Comprobante</label>
+                        <select name="tipo_comprobante" id="tipo_comprobante" class="form-select">
+                            <option value="Factura">Factura</option>
+                            <option value="Boleta">Boleta</option>
+                            <option value="Recibo por Honorarios">Recibo por Honorarios</option>
+                            <option value="Nota de Crédito">Nota de Crédito</option>
+                            <option value="Ticket / Sin sustento">Ticket / Sin sustento</option>
+                        </select>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1">Serie - Número</label>
+                        <input type="text" name="serie_numero" id="serie_numero" class="form-control" placeholder="F001-000123">
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1">Fecha Emisión</label>
+                        <input type="date" name="fecha_emision" id="fecha_emision" class="form-control" value="{{ hoy_str }}" required>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1">Condición IGV</label>
+                        <select name="igv_credito_fiscal" id="igv_credito_fiscal" class="form-select">
+                            <option value="Crédito fiscal">Crédito fiscal (18%)</option>
+                            <option value="Sin IGV / No aplica">Sin IGV / Exonerado</option>
+                            <option value="Costo o gasto">IGV como costo/gasto</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold mb-1">Base Imp.</label>
+                        <input type="number" step="0.01" name="base_imponible" id="base_imponible" class="form-control" placeholder="0.00">
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold mb-1">IGV (18%)</label>
+                        <input type="number" step="0.01" name="monto_igv" id="monto_igv" class="form-control" placeholder="0.00">
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold mb-1">Total</label>
+                        <input type="number" step="0.01" name="total_gasto" id="total_gasto" class="form-control fw-bold" placeholder="0.00" required>
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold mb-1">Moneda</label>
+                        <select name="moneda" id="moneda" class="form-select">
+                            <option value="PEN">PEN (S/)</option>
+                            <option value="USD">USD ($)</option>
+                        </select>
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold mb-1">Estado</label>
+                        <select name="estado_pago" id="estado_pago" class="form-select">
+                            <option value="Pagado">Pagado</option>
+                            <option value="Pendiente">Por pagar</option>
+                        </select>
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold mb-1">Medio Pago</label>
+                        <select name="medio_pago" id="medio_pago" class="form-select">
+                            <option value="Transferencia">Transferencia</option>
+                            <option value="Yape / Plin">Yape / Plin</option>
+                            <option value="Tarjeta">Tarjeta</option>
+                            <option value="Efectivo">Efectivo</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-3">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1">Clasificación NIIF</label>
+                        <select name="clasificacion_niif" class="form-select">
+                            <option value="Gasto Administrativo">Gasto Administrativo</option>
+                            <option value="Costo de Ventas / Servicio">Costo de Ventas / Servicio</option>
+                            <option value="Gasto de Ventas">Gasto de Ventas</option>
+                            <option value="Gasto Financiero">Gasto Financiero</option>
+                        </select>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1">Condición Tributaria</label>
+                        <select name="condicion_tributaria" class="form-select">
+                            <option value="Deducible con sustento">Deducible con sustento</option>
+                            <option value="No deducible">No deducible</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold mb-1">Concepto / Observaciones</label>
+                    <input type="text" name="observaciones" class="form-control" placeholder="Detalle breve de la compra o servicio">
+                </div>
+
+                <button type="submit" class="btn btn-success w-100 btn-touch">
+                    <i class="fa-solid fa-check me-1"></i> Guardar Gasto
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Listado de Gastos del Periodo -->
+    <div class="col-12 col-lg-7">
+        <div class="card-panel p-3 p-md-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h5 class="fw-bold mb-0">Gastos registrados ({{ gastos|length }})</h5>
+                <span class="badge rounded-pill px-3 py-2" style="background: var(--flow-primario-suave); color: var(--flow-primario);">
+                    Periodo {{ periodo_actual }}
+                </span>
+            </div>
+
+            {% if gastos %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light small text-muted">
+                        <tr>
+                            <th>Fecha</th>
+                            <th>Proveedor / Comprobante</th>
+                            <th class="text-end">IGV</th>
+                            <th class="text-end">Total</th>
+                            <th>Estado</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for g in gastos %}
+                        <tr>
+                            <td class="small text-nowrap">{{ g.fecha_emision.strftime('%d/%m/%Y') }}</td>
+                            <td>
+                                <div class="fw-semibold text-dark small">
+                                    {{ g.tercero.razon_social if g.tercero else 'Proveedor varios' }}
+                                    {% if g.origen_registro == 'QR' %}
+                                        <span class="badge bg-light text-dark border ms-1" title="Registrado con QR"><i class="fa-solid fa-qrcode"></i></span>
+                                    {% endif %}
+                                </div>
+                                <div class="text-muted" style="font-size: 0.78rem;">
+                                    {{ g.tipo_comprobante }} {{ g.serie_numero or '' }}
+                                    {% if g.observaciones %} · {{ g.observaciones }}{% endif %}
+                                </div>
+                            </td>
+                            <td class="text-end small text-muted">
+                                {{ "%.2f"|format(g.monto_igv or 0) }}
+                            </td>
+                            <td class="text-end fw-bold text-dark text-nowrap">
+                                {{ 'US$' if g.moneda == 'USD' else 'S/' }} {{ "%.2f"|format(g.total_gasto or 0) }}
+                            </td>
+                            <td>
+                                {% if g.estado_pago == 'Pagado' %}
+                                    <span class="badge rounded-pill" style="background: var(--flow-primario-suave); color: var(--flow-primario);">Pagado</span>
+                                {% else %}
+                                    <span class="badge rounded-pill bg-warning text-dark">{{ g.estado_pago }}</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-end">
+                                <form method="POST" action="{{ url_for('finanzas.eliminar_gasto', id_gasto=g.id_gasto, periodo=periodo_actual) }}"
+                                      onsubmit="return confirm('¿Eliminar este registro de gasto?');">
+                                    <button type="submit" class="btn btn-sm btn-link text-danger p-0" title="Eliminar">
+                                        <i class="fa-solid fa-trash-can"></i>
+                                    </button>
+                                </form>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="text-center py-5 text-muted">
+                <i class="fa-solid fa-folder-open fa-2x mb-2 opacity-50"></i>
+                <p class="mb-0">No hay gastos registrados en {{ periodo_actual }}.</p>
+                <small>Usa el formulario o escanea el QR de una factura/boleta para comenzar.</small>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const baseInput = document.getElementById('base_imponible');
+    const igvInput = document.getElementById('monto_igv');
+    const totalInput = document.getElementById('total_gasto');
+    const condIgvSelect = document.getElementById('igv_credito_fiscal');
+
+    // Cálculo automático desde Total -> Base + IGV (18%)
+    totalInput.addEventListener('input', function () {
+        const total = parseFloat(totalInput.value);
+        if (isNaN(total) || total <= 0) return;
+
+        if (condIgvSelect.value === 'Crédito fiscal') {
+            const base = total / 1.18;
+            const igv = total - base;
+            baseInput.value = base.toFixed(2);
+            igvInput.value = igv.toFixed(2);
+        } else {
+            baseInput.value = total.toFixed(2);
+            igvInput.value = '0.00';
+        }
+    });
+
+    condIgvSelect.addEventListener('change', function () {
+        if (totalInput.value) {
+            totalInput.dispatchEvent(new Event('input'));
+        }
+    });
+
+    // Lector QR SUNAT
+    const panelQR = document.getElementById('panelQR');
+    const btnToggleQR = document.getElementById('btnToggleQR');
+    const btnCerrarQR = document.getElementById('btnCerrarQR');
+    const btnIniciarCamara = document.getElementById('btnIniciarCamara');
+    const inputArchivoQR = document.getElementById('inputArchivoQR');
+    const inputTextoQR = document.getElementById('inputTextoQR');
+    const btnProcesarTextoQR = document.getElementById('btnProcesarTextoQR');
+    const estadoQR = document.getElementById('estadoQR');
+
+    let html5Qr = null;
+    let camaraActiva = false;
+
+    async function detenerCamara() {
+        if (html5Qr && camaraActiva) {
+            try {
+                await html5Qr.stop();
+            } catch (e) {}
+            camaraActiva = false;
+        }
+    }
+
+    btnToggleQR.addEventListener('click', function () {
+        panelQR.classList.toggle('d-none');
+    });
+
+    btnCerrarQR.addEventListener('click', async function () {
+        await detenerCamara();
+        panelQR.classList.add('d-none');
+    });
+
+    async function enviarCadenaQR(texto) {
+        estadoQR.textContent = 'Procesando comprobante SUNAT...';
+        try {
+            const resp = await fetch("{{ url_for('finanzas.api_parse_qr') }}", {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ qr_texto: texto })
+            });
+            const data = await resp.json();
+            if (!data.ok) {
+                estadoQR.innerHTML = `<span class="text-danger">${data.error}</span>`;
+                return;
+            }
+            const d = data.datos;
+            document.getElementById('ruc_proveedor').value = d.ruc_emisor || '';
+            document.getElementById('tipo_comprobante').value = d.tipo_comprobante || 'Factura';
+            document.getElementById('serie_numero').value = d.serie_numero || '';
+            document.getElementById('fecha_emision').value = d.fecha_emision || '';
+            document.getElementById('igv_credito_fiscal').value = d.igv_credito_fiscal;
+            baseInput.value = d.base_imponible;
+            igvInput.value = d.monto_igv;
+            totalInput.value = d.total_gasto;
+            document.getElementById('origen_registro').value = 'QR';
+            document.getElementById('qr_raw').value = texto;
+
+            estadoQR.innerHTML = `<span class="text-success fw-semibold">QR leído: ${d.tipo_comprobante} ${d.serie_numero} (RUC ${d.ruc_emisor}). Completa el nombre del proveedor si es nuevo y guarda.</span>`;
+            await detenerCamara();
+        } catch (err) {
+            estadoQR.innerHTML = '<span class="text-danger">Error de conexión al leer el QR.</span>';
+        }
+    }
+
+    btnIniciarCamara.addEventListener('click', async function () {
+        if (!html5Qr) {
+            html5Qr = new Html5Qrcode("qrReaderBox");
+        }
+        if (camaraActiva) {
+            await detenerCamara();
+            btnIniciarCamara.innerHTML = '<i class="fa-solid fa-camera me-1"></i> Usar cámara';
+            return;
+        }
+        try {
+            estadoQR.textContent = 'Abriendo cámara...';
+            await html5Qr.start(
+                { facingMode: "environment" },
+                { fps: 10, qrbox: { width: 220, height: 220 } },
+                (decodedText) => {
+                    enviarCadenaQR(decodedText);
+                }
+            );
+            camaraActiva = true;
+            btnIniciarCamara.innerHTML = '<i class="fa-solid fa-stop me-1"></i> Detener cámara';
+            estadoQR.textContent = 'Apunta al código QR del comprobante.';
+        } catch (err) {
+            estadoQR.innerHTML = '<span class="text-danger">No se pudo acceder a la cámara. Puedes subir una foto del QR o pegar el texto.</span>';
+        }
+    });
+
+    inputArchivoQR.addEventListener('change', async function (e) {
+        if (!e.target.files || !e.target.files.length) return;
+        if (!html5Qr) {
+            html5Qr = new Html5Qrcode("qrReaderBox");
+        }
+        try {
+            const decodedText = await html5Qr.scanFile(e.target.files[0], true);
+            enviarCadenaQR(decodedText);
+        } catch (err) {
+            estadoQR.innerHTML = '<span class="text-danger">No se detectó un código QR nítido en la imagen.</span>';
+        }
+    });
+
+    btnProcesarTextoQR.addEventListener('click', function () {
+        if (inputTextoQR.value.trim()) {
+            enviarCadenaQR(inputTextoQR.value.trim());
+        }
+    });
+});
+</script>
+{% endblock %}
