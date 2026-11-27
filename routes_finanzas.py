@@ -1,9 +1,17 @@
-from datetime import datetime
-from decimal import Decimal
-from flask import Blueprint, render_template, request, redirect, url_for, flash
-from models import db, MypeEmpresa, MypeIngreso, MypeGasto, MypeComprobante
+from datetime import datetime, date
+from decimal import Decimal, InvalidOperation
+from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify
+from models import db, MypeEmpresa, MypeTercero, MypeCategoria, MypeIngreso, MypeGasto, MypeComprobante
 
 finanzas_bp = Blueprint('finanzas', __name__)
+
+TIPO_DOC_SUNAT_MAP = {
+    '01': 'Factura',
+    '03': 'Boleta',
+    '07': 'Nota de Crédito',
+    '08': 'Nota de Débito',
+    '02': 'Recibo por Honorarios',
+}
 
 
 def _rango_periodo(periodo_str):
@@ -20,6 +28,58 @@ def _rango_periodo(periodo_str):
     return f"{anio:04d}-{mes:02d}", inicio, fin
 
 
+def _decimal_seguro(valor, default='0.00'):
+    try:
+        limpio = str(valor).strip().replace(',', '.')
+        return Decimal(limpio) if limpio else Decimal(default)
+    except (InvalidOperation, ValueError):
+        return Decimal(default)
+
+
+def _fecha_segura(valor_str):
+    if not valor_str:
+        return date.today()
+    for fmt in ('%Y-%m-%d', '%d/%m/%Y', '%Y/%m/%d'):
+        try:
+            return datetime.strptime(valor_str.strip(), fmt).date()
+        except ValueError:
+            continue
+    return date.today()
+
+
+def _parsear_qr_sunat(qr_texto):
+    """
+    Estructura estándar QR comprobante electrónico Perú (SUNAT):
+    RUC_EMISOR | TIPO_DOC | SERIE | NUMERO | IGV | TOTAL | FECHA_EMISION | TIPO_DOC_ADQ | NUM_DOC_ADQ | HASH
+    """
+    partes = [p.strip() for p in (qr_texto or '').split('|')]
+    if len(partes) < 7:
+        return None
+
+    ruc_emisor = partes[0]
+    cod_tipo = partes[1]
+    serie = partes[2]
+    numero = partes[3]
+    igv = _decimal_seguro(partes[4])
+    total = _decimal_seguro(partes[5])
+    fecha_emision = _fecha_segura(partes[6])
+
+    base_imponible = max(Decimal('0.00'), (total - igv).quantize(Decimal('0.01')))
+    tipo_comprobante = TIPO_DOC_SUNAT_MAP.get(cod_tipo, 'Factura')
+    serie_numero = f"{serie}-{numero}" if serie and numero else (serie or numero)
+
+    return {
+        'ruc_emisor': ruc_emisor,
+        'tipo_comprobante': tipo_comprobante,
+        'serie_numero': serie_numero,
+        'monto_igv': f"{igv:.2f}",
+        'base_imponible': f"{base_imponible:.2f}",
+        'total_gasto': f"{total:.2f}",
+        'fecha_emision': fecha_emision.strftime('%Y-%m-%d'),
+        'igv_credito_fiscal': 'Crédito fiscal' if igv > 0 else 'Sin IGV / No aplica',
+    }
+
+
 def _obtener_o_crear_empresa():
     empresa = MypeEmpresa.query.first()
     if not empresa:
@@ -33,6 +93,36 @@ def _obtener_o_crear_empresa():
         db.session.add(empresa)
         db.session.commit()
     return empresa
+
+
+def _obtener_o_crear_proveedor(id_empresa, ruc_doc, razon_social):
+    ruc_limpio = (ruc_doc or '').strip()
+    nombre_limpio = (razon_social or '').strip()
+    if not ruc_limpio and not nombre_limpio:
+        return None
+
+    tercero = None
+    if ruc_limpio:
+        tercero = MypeTercero.query.filter_by(
+            id_empresa=id_empresa,
+            numero_doc=ruc_limpio
+        ).first()
+
+    if not tercero:
+        tipo_doc = '6' if len(ruc_limpio) == 11 else ('1' if len(ruc_limpio) == 8 else '0')
+        tercero = MypeTercero(
+            id_empresa=id_empresa,
+            tipo_tercero='PROVEEDOR',
+            tipo_doc=tipo_doc,
+            numero_doc=ruc_limpio,
+            razon_social=nombre_limpio or f"Proveedor {ruc_limpio}",
+        )
+        db.session.add(tercero)
+        db.session.flush()
+    elif nombre_limpio and tercero.razon_social.startswith('Proveedor '):
+        tercero.razon_social = nombre_limpio
+
+    return tercero
 
 
 @finanzas_bp.route('/')
@@ -96,24 +186,139 @@ def resumen():
     )
 
 
+@finanzas_bp.route('/api/parse-qr', methods=['POST'])
+def api_parse_qr():
+    data = request.get_json(silent=True) or {}
+    qr_texto = data.get('qr_texto', '')
+    resultado = _parsear_qr_sunat(qr_texto)
+    if not resultado:
+        return jsonify({
+            'ok': False,
+            'error': 'El código QR no corresponde a un comprobante electrónico SUNAT válido.'
+        }), 400
+    return jsonify({'ok': True, 'datos': resultado})
+
+
+@finanzas_bp.route('/gastos', methods=['GET', 'POST'])
+def gastos():
+    empresa = _obtener_o_crear_empresa()
+    periodo_str = request.args.get('periodo') or datetime.now().strftime('%Y-%m')
+    periodo_norm, f_inicio, f_fin = _rango_periodo(periodo_str)
+
+    if request.method == 'POST':
+        try:
+            ruc_prov = request.form.get('ruc_proveedor', '').strip()
+            nombre_prov = request.form.get('razon_social_proveedor', '').strip()
+            tercero = _obtener_o_crear_proveedor(empresa.id_empresa, ruc_prov, nombre_prov)
+
+            fecha_emision = _fecha_segura(request.form.get('fecha_emision'))
+            estado_pago = request.form.get('estado_pago', 'Pagado')
+            fecha_pago = _fecha_segura(request.form.get('fecha_pago')) if estado_pago == 'Pagado' else None
+
+            base_imp = _decimal_seguro(request.form.get('base_imponible'))
+            monto_igv = _decimal_seguro(request.form.get('monto_igv'))
+            total_gasto = _decimal_seguro(request.form.get('total_gasto'))
+
+            if total_gasto == 0 and (base_imp > 0 or monto_igv > 0):
+                total_gasto = base_imp + monto_igv
+
+            id_cat_raw = request.form.get('id_categoria')
+            id_categoria = int(id_cat_raw) if id_cat_raw and id_cat_raw.isdigit() else None
+
+            nuevo_gasto = MypeGasto(
+                id_empresa=empresa.id_empresa,
+                id_tercero=tercero.id_tercero if tercero else None,
+                id_categoria=id_categoria,
+                fecha_emision=fecha_emision,
+                fecha_pago=fecha_pago,
+                estado_pago=estado_pago,
+                tipo_comprobante=request.form.get('tipo_comprobante', 'Factura'),
+                serie_numero=request.form.get('serie_numero', '').strip().upper(),
+                clasificacion_niif=request.form.get('clasificacion_niif', 'Gasto Administrativo'),
+                condicion_tributaria=request.form.get('condicion_tributaria', 'Deducible con sustento'),
+                moneda=request.form.get('moneda', 'PEN'),
+                tipo_cambio=_decimal_seguro(request.form.get('tipo_cambio'), '1.0000'),
+                base_imponible=base_imp,
+                igv_credito_fiscal=request.form.get('igv_credito_fiscal', 'Crédito fiscal'),
+                monto_igv=monto_igv,
+                total_gasto=total_gasto,
+                medio_pago=request.form.get('medio_pago', 'Transferencia'),
+                centro_costo=request.form.get('centro_costo', '').strip(),
+                origen_registro=request.form.get('origen_registro', 'Manual'),
+                qr_raw=request.form.get('qr_raw', '').strip(),
+                observaciones=request.form.get('observaciones', '').strip(),
+            )
+            db.session.add(nuevo_gasto)
+            db.session.commit()
+            flash('Gasto registrado correctamente.', 'success')
+        except Exception as e:
+            db.session.rollback()
+            flash(f'Error al registrar el gasto: {str(e)}', 'danger')
+
+        return redirect(url_for('finanzas.gastos', periodo=periodo_norm))
+
+    lista_gastos = MypeGasto.query.filter(
+        MypeGasto.id_empresa == empresa.id_empresa,
+        MypeGasto.fecha_emision >= f_inicio,
+        MypeGasto.fecha_emision < f_fin
+    ).order_by(MypeGasto.fecha_emision.desc(), MypeGasto.id_gasto.desc()).all()
+
+    categorias = MypeCategoria.query.filter_by(
+        id_empresa=empresa.id_empresa,
+        tipo_movimiento='GASTO',
+        activo=True
+    ).order_by(MypeCategoria.nombre.asc()).all()
+
+    proveedores = MypeTercero.query.filter_by(
+        id_empresa=empresa.id_empresa,
+        activo=True
+    ).order_by(MypeTercero.razon_social.asc()).all()
+
+    total_periodo = sum((g.total_gasto or Decimal('0.00')) for g in lista_gastos if g.estado_pago != 'Anulado')
+    igv_credito_periodo = sum(
+        (g.monto_igv or Decimal('0.00'))
+        for g in lista_gastos
+        if g.estado_pago != 'Anulado' and g.igv_credito_fiscal == 'Crédito fiscal'
+    )
+
+    return render_template(
+        'gastos.html',
+        empresa=empresa,
+        periodo_actual=periodo_norm,
+        gastos=lista_gastos,
+        categorias=categorias,
+        proveedores=proveedores,
+        total_periodo=total_periodo,
+        igv_credito_periodo=igv_credito_periodo,
+        hoy_str=date.today().strftime('%Y-%m-%d')
+    )
+
+
+@finanzas_bp.route('/gastos/<int:id_gasto>/eliminar', methods=['POST'])
+def eliminar_gasto(id_gasto):
+    periodo_norm, _, _ = _rango_periodo(request.args.get('periodo') or datetime.now().strftime('%Y-%m'))
+    gasto = MypeGasto.query.get_or_404(id_gasto)
+    try:
+        db.session.delete(gasto)
+        db.session.commit()
+        flash('Gasto eliminado.', 'success')
+    except Exception as e:
+        db.session.rollback()
+        flash(f'No se pudo eliminar: {str(e)}', 'danger')
+    return redirect(url_for('finanzas.gastos', periodo=periodo_norm))
+
+
 @finanzas_bp.route('/emitir')
 def emitir():
     periodo_norm, _, _ = _rango_periodo(request.args.get('periodo') or datetime.now().strftime('%Y-%m'))
-    flash('El módulo Emitir SUNAT está en preparación.', 'info')
+    flash('El módulo Emitir comprobante está en preparación.', 'info')
     return redirect(url_for('finanzas.resumen', periodo=periodo_norm))
 
 
 @finanzas_bp.route('/ingresos')
 def ingresos():
     periodo_norm, _, _ = _rango_periodo(request.args.get('periodo') or datetime.now().strftime('%Y-%m'))
-    flash('El módulo de Ingresos está en preparación.', 'info')
-    return redirect(url_for('finanzas.resumen', periodo=periodo_norm))
-
-
-@finanzas_bp.route('/gastos')
-def gastos():
-    periodo_norm, _, _ = _rango_periodo(request.args.get('periodo') or datetime.now().strftime('%Y-%m'))
-    flash('El módulo de Gastos (con lector QR) será el siguiente en activarse.', 'info')
+    flash('El módulo de Ingresos será el siguiente en activarse.', 'info')
     return redirect(url_for('finanzas.resumen', periodo=periodo_norm))
 
 
