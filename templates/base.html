@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Flow · Finanzas MYPE{% endblock %}</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <style>
+        :root {
+            --flow-primario: #0d9488;
+            --flow-primario-oscuro: #0f766e;
+            --flow-fondo: #f3f4f6;
+        }
+
+        body {
+            background-color: var(--flow-fondo);
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            color: #1f2937;
+            margin: 0;
+        }
+
+        .app-header {
+            background: #ffffff;
+            border-bottom: 1px solid #e5e7eb;
+            position: sticky;
+            top: 0;
+            z-index: 1020;
+        }
+
+        .tabs-scroll {
+            display: flex;
+            gap: 0.5rem;
+            overflow-x: auto;
+            white-space: nowrap;
+            scrollbar-width: none;
+            padding-bottom: 0.25rem;
+        }
+
+        .tabs-scroll::-webkit-scrollbar {
+            display: none;
+        }
+
+        .nav-tab-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            padding: 0.55rem 1rem;
+            border-radius: 999px;
+            font-weight: 600;
+            font-size: 0.9rem;
+            text-decoration: none;
+            color: #4b5563;
+            background: #f3f4f6;
+            border: 1px solid #e5e7eb;
+            min-height: 42px;
+        }
+
+        .nav-tab-pill:hover {
+            color: #111827;
+            background: #e5e7eb;
+        }
+
+        .nav-tab-pill.active {
+            background: var(--flow-primario);
+            color: #ffffff;
+            border-color: var(--flow-primario);
+        }
+
+        .card-panel {
+            background: #ffffff;
+            border: 1px solid #e5e7eb;
+            border-radius: 14px;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+        }
+
+        .btn-touch {
+            min-height: 44px;
+            border-radius: 999px;
+            font-weight: 600;
+        }
+
+        @media (max-width: 576px) {
+            .page-container {
+                padding: 0.85rem !important;
+            }
+            .nav-tab-pill {
+                font-size: 0.84rem;
+                padding: 0.5rem 0.85rem;
+            }
+        }
+    </style>
+    {% block extra_head %}{% endblock %}
+</head>
+<body>
+
+<header class="app-header">
+    <div class="container-fluid px-3 px-md-4 pt-3 pb-2">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div class="d-flex align-items-center gap-2">
+                <span class="d-inline-flex align-items-center justify-content-center rounded-3 text-white" style="width: 38px; height: 38px; background: var(--flow-primario);">
+                    <i class="fa-solid fa-water"></i>
+                </span>
+                <div>
+                    <div class="fw-bold text-dark lh-1" style="font-size: 1.1rem;">Flow</div>
+                    <small class="text-muted">
+                        {% if empresa %}{{ empresa.nombre_comercial or empresa.razon_social }} · RUC {{ empresa.ruc }}{% else %}Finanzas MYPE · Perú{% endif %}
+                    </small>
+                </div>
+            </div>
+
+            <form method="GET" class="d-flex align-items-center gap-2">
+                <label for="periodoGlobal" class="small text-muted fw-semibold mb-0 d-none d-sm-inline">Periodo:</label>
+                <input type="month" id="periodoGlobal" name="periodo"
+                       class="form-control form-control-sm"
+                       style="width: auto; min-height: 38px;"
+                       value="{{ periodo_actual }}"
+                       onchange="this.form.submit()">
+            </form>
+        </div>
+
+        {% set ep = request.endpoint or '' %}
+        <nav class="tabs-scroll" aria-label="Módulos de Flow">
+            <a href="{{ url_for('finanzas.resumen', periodo=periodo_actual) }}"
+               class="nav-tab-pill {% if ep.endswith('resumen') %}active{% endif %}">
+                <i class="fa-solid fa-chart-pie"></i> Resumen
+            </a>
+            <a href="{{ url_for('finanzas.emitir', periodo=periodo_actual) }}"
+               class="nav-tab-pill {% if ep.endswith('emitir') %}active{% endif %}">
+                <i class="fa-solid fa-file-invoice-dollar"></i> Emitir SUNAT
+            </a>
+            <a href="{{ url_for('finanzas.ingresos', periodo=periodo_actual) }}"
+               class="nav-tab-pill {% if ep.endswith('ingresos') %}active{% endif %}">
+                <i class="fa-solid fa-arrow-trend-up"></i> Ingresos
+            </a>
+            <a href="{{ url_for('finanzas.gastos', periodo=periodo_actual) }}"
+               class="nav-tab-pill {% if ep.endswith('gastos') %}active{% endif %}">
+                <i class="fa-solid fa-qrcode"></i> Gastos
+            </a>
+            <a href="{{ url_for('finanzas.catalogos', periodo=periodo_actual) }}"
+               class="nav-tab-pill {% if ep.endswith('catalogos') %}active{% endif %}">
+                <i class="fa-solid fa-address-book"></i> Catálogos
+            </a>
+            <a href="{{ url_for('finanzas.configuracion', periodo=periodo_actual) }}"
+               class="nav-tab-pill {% if ep.endswith('configuracion') %}active{% endif %}">
+                <i class="fa-solid fa-sliders"></i> Configuración
+            </a>
+        </nav>
+    </div>
+</header>
+
+<main class="container-fluid px-3 px-md-4 py-4 page-container">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            <div class="mb-3">
+                {% for category, message in messages %}
+                    <div class="alert alert-{{ category if category in ['success', 'danger', 'warning', 'info'] else 'info' }} alert-dismissible fade show rounded-3 shadow-sm" role="alert">
+                        {{ message }}
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button>
+                    </div>
+                {% endfor %}
+            </div>
+        {% endif %}
+    {% endwith %}
+
+    {% block content %}{% endblock %}
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+{% block extra_scripts %}{% endblock %}
+</body>
+</html>
