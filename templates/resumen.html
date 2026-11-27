@@ -1,0 +1,109 @@
+{% extends 'base.html' %}
+
+{% block title %}Resumen · Flow{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h1 class="h4 fw-bold mb-0">Resumen del Periodo ({{ periodo_actual }})</h1>
+        <small class="text-muted">Control NIIF, flujo operativo y estado tributario estimado</small>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{{ url_for('finanzas.gastos', periodo=periodo_actual) }}" class="btn btn-outline-secondary btn-touch px-3">
+            <i class="fa-solid fa-qrcode me-1"></i> + Gasto / QR
+        </a>
+        <a href="{{ url_for('finanzas.emitir', periodo=periodo_actual) }}" class="btn btn-touch px-3 text-white" style="background: #0d9488;">
+            <i class="fa-solid fa-file-invoice-dollar me-1"></i> Emitir SUNAT
+        </a>
+    </div>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-6 col-lg-3">
+        <div class="card-panel p-3 h-100">
+            <div class="text-muted small fw-semibold">Ingresos del Mes</div>
+            <div class="fs-5 fw-bold text-success mt-1">
+                {{ empresa.moneda_base }} {{ "%.2f"|format(kpis.total_ingresos) }}
+            </div>
+            <small class="text-muted">{{ kpis.cant_ingresos }} registros activos</small>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="card-panel p-3 h-100">
+            <div class="text-muted small fw-semibold">Gastos del Mes</div>
+            <div class="fs-5 fw-bold text-danger mt-1">
+                {{ empresa.moneda_base }} {{ "%.2f"|format(kpis.total_gastos) }}
+            </div>
+            <small class="text-muted">{{ kpis.cant_gastos }} registros activos</small>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="card-panel p-3 h-100">
+            <div class="text-muted small fw-semibold">Resultado Operativo</div>
+            <div class="fs-5 fw-bold mt-1 {% if kpis.resultado_neto >= 0 %}text-dark{% else %}text-danger{% endif %}">
+                {{ empresa.moneda_base }} {{ "%.2f"|format(kpis.resultado_neto) }}
+            </div>
+            <small class="text-muted">Ingresos menos gastos</small>
+        </div>
+    </div>
+    <div class="col-6 col-lg-3">
+        <div class="card-panel p-3 h-100">
+            <div class="text-muted small fw-semibold">IGV Estimado (Ventas - Crédito)</div>
+            <div class="fs-5 fw-bold text-primary mt-1">
+                {{ empresa.moneda_base }} {{ "%.2f"|format(kpis.igv_estimado) }}
+            </div>
+            <small class="text-muted">Por cobrar: {{ "%.2f"|format(kpis.por_cobrar) }} · Por pagar: {{ "%.2f"|format(kpis.por_pagar) }}</small>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-12 col-lg-6">
+        <div class="card-panel p-3">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h2 class="h6 fw-bold mb-0">Últimos Ingresos</h2>
+                <a href="{{ url_for('finanzas.ingresos', periodo=periodo_actual) }}" class="small text-decoration-none">Ver todos</a>
+            </div>
+            {% if ingresos_recientes %}
+                <div class="list-group list-group-flush">
+                    {% for ing in ingresos_recientes %}
+                    <div class="list-group-item px-0 d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="fw-semibold">{{ ing.serie_numero or ing.tipo_comprobante }}</div>
+                            <small class="text-muted">{{ ing.fecha_emision }} · {{ ing.estado_cobro }}</small>
+                        </div>
+                        <span class="fw-bold text-success">{{ ing.moneda }} {{ "%.2f"|format(ing.total_ingreso) }}</span>
+                    </div>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <p class="text-muted small mb-0">Sin ingresos registrados en este periodo.</p>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="col-12 col-lg-6">
+        <div class="card-panel p-3">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h2 class="h6 fw-bold mb-0">Últimos Gastos</h2>
+                <a href="{{ url_for('finanzas.gastos', periodo=periodo_actual) }}" class="small text-decoration-none">Ver todos</a>
+            </div>
+            {% if gastos_recientes %}
+                <div class="list-group list-group-flush">
+                    {% for g in gastos_recientes %}
+                    <div class="list-group-item px-0 d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="fw-semibold">{{ g.serie_numero or g.tipo_comprobante }}</div>
+                            <small class="text-muted">{{ g.fecha_emision }} · {{ g.clasificacion_niif }}</small>
+                        </div>
+                        <span class="fw-bold text-danger">{{ g.moneda }} {{ "%.2f"|format(g.total_gasto) }}</span>
+                    </div>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <p class="text-muted small mb-0">Sin gastos registrados en este periodo.</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
