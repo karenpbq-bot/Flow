@@ -24,6 +24,9 @@ def create_app():
     db.init_app(app)
     app.register_blueprint(finanzas_bp)
 
+    with app.app_context():
+        db.create_all()
+
     @app.context_processor
     def inject_globals():
         empresa = MypeEmpresa.query.first()
