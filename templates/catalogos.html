@@ -1,0 +1,231 @@
+{% extends 'base.html' %}
+
+{% block title %}Catálogos · Flow{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div>
+        <h5 class="fw-bold mb-0">Catálogos Maestros</h5>
+        <small class="text-muted">Administra tus clientes, proveedores y categorías contables NIIF.</small>
+    </div>
+    <form method="POST" action="{{ url_for('finanzas.catalogos', periodo=periodo_actual) }}">
+        <input type="hidden" name="accion" value="precargar_categorias">
+        <button type="submit" class="btn btn-sm btn-outline-success rounded-pill px-3">
+            <i class="fa-solid fa-wand-magic-sparkles me-1"></i> Precargar categorías MYPE
+        </button>
+    </form>
+</div>
+
+<div class="row g-4">
+    <!-- Bloque 1: Clientes y Proveedores -->
+    <div class="col-12 col-xl-7">
+        <div class="card-panel p-3 p-md-4 mb-4">
+            <h6 class="fw-bold mb-3">
+                <i class="fa-solid fa-user-plus me-1" style="color: var(--flow-primario);"></i> Nuevo Cliente o Proveedor
+            </h6>
+            <form method="POST" action="{{ url_for('finanzas.catalogos', periodo=periodo_actual) }}">
+                <input type="hidden" name="accion" value="nuevo_tercero">
+                <div class="row g-2 mb-2">
+                    <div class="col-4 col-md-3">
+                        <label class="form-label small fw-semibold mb-1">Rol</label>
+                        <select name="tipo_tercero" class="form-select">
+                            <option value="CLIENTE">Cliente</option>
+                            <option value="PROVEEDOR">Proveedor</option>
+                            <option value="AMBOS">Ambos</option>
+                        </select>
+                    </div>
+                    <div class="col-4 col-md-3">
+                        <label class="form-label small fw-semibold mb-1">Tipo Doc.</label>
+                        <select name="tipo_doc" class="form-select">
+                            <option value="6">RUC (6)</option>
+                            <option value="1">DNI (1)</option>
+                            <option value="4">Carnet Ext. (4)</option>
+                            <option value="0">Otros (0)</option>
+                        </select>
+                    </div>
+                    <div class="col-4 col-md-6">
+                        <label class="form-label small fw-semibold mb-1">Número Documento</label>
+                        <input type="text" name="numero_doc" class="form-control" maxlength="20" placeholder="20100000001">
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-12 col-md-6">
+                        <label class="form-label small fw-semibold mb-1">Razón Social / Nombre Completo *</label>
+                        <input type="text" name="razon_social" class="form-control" placeholder="Empresa S.A.C. o Nombre" required>
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label small fw-semibold mb-1">Dirección Fiscal</label>
+                        <input type="text" name="direccion" class="form-control" placeholder="Av. / Calle / Distrito">
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-3">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1">Correo Electrónico</label>
+                        <input type="email" name="correo" class="form-control" placeholder="facturacion@empresa.pe">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1">Teléfono</label>
+                        <input type="text" name="telefono" class="form-control" placeholder="999 999 999">
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-success btn-touch px-4">
+                    <i class="fa-solid fa-check me-1"></i> Guardar Tercero
+                </button>
+            </form>
+        </div>
+
+        <div class="card-panel p-3 p-md-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h6 class="fw-bold mb-0">Directorio Registrado ({{ terceros|length }})</h6>
+            </div>
+
+            {% if terceros %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light small text-muted">
+                        <tr>
+                            <th>Rol</th>
+                            <th>Documento / Razón Social</th>
+                            <th>Contacto</th>
+                            <th class="text-end">Estado</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for t in terceros %}
+                        <tr class="{{ 'opacity-50' if not t.activo else '' }}">
+                            <td>
+                                {% if t.tipo_tercero == 'CLIENTE' %}
+                                    <span class="badge rounded-pill" style="background: var(--flow-primario-suave); color: var(--flow-primario);">Cliente</span>
+                                {% elif t.tipo_tercero == 'PROVEEDOR' %}
+                                    <span class="badge rounded-pill bg-light text-dark border">Proveedor</span>
+                                {% else %}
+                                    <span class="badge rounded-pill bg-secondary">Ambos</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                <div class="fw-semibold small text-dark">{{ t.razon_social }}</div>
+                                <div class="text-muted" style="font-size: 0.76rem;">
+                                    {{ 'RUC' if t.tipo_doc == '6' else ('DNI' if t.tipo_doc == '1' else 'Doc') }}: {{ t.numero_doc or 'Sin doc.' }}
+                                    {% if t.direccion %} · {{ t.direccion }}{% endif %}
+                                </div>
+                            </td>
+                            <td class="small text-muted">
+                                {{ t.correo or '' }}
+                                {% if t.telefono %}<div>{{ t.telefono }}</div>{% endif %}
+                            </td>
+                            <td class="text-end">
+                                <form method="POST" action="{{ url_for('finanzas.toggle_tercero', id_tercero=t.id_tercero, periodo=periodo_actual) }}">
+                                    <button type="submit" class="btn btn-sm {{ 'btn-outline-success' if t.activo else 'btn-outline-secondary' }} py-0 px-2 rounded-pill" style="font-size: 0.75rem;">
+                                        {{ 'Activo' if t.activo else 'Inactivo' }}
+                                    </button>
+                                </form>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="text-center py-4 text-muted small">
+                Aún no hay clientes ni proveedores registrados.
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Bloque 2: Categorías de Ingresos y Gastos -->
+    <div class="col-12 col-xl-5">
+        <div class="card-panel p-3 p-md-4 mb-4">
+            <h6 class="fw-bold mb-3">
+                <i class="fa-solid fa-tags me-1" style="color: var(--flow-primario);"></i> Nueva Categoría Contable
+            </h6>
+            <form method="POST" action="{{ url_for('finanzas.catalogos', periodo=periodo_actual) }}">
+                <input type="hidden" name="accion" value="nueva_categoria">
+                <div class="row g-2 mb-2">
+                    <div class="col-5">
+                        <label class="form-label small fw-semibold mb-1">Movimiento</label>
+                        <select name="tipo_movimiento" id="tipo_mov_cat" class="form-select">
+                            <option value="GASTO">Gasto</option>
+                            <option value="INGRESO">Ingreso</option>
+                        </select>
+                    </div>
+                    <div class="col-7">
+                        <label class="form-label small fw-semibold mb-1">Nombre Categoría *</label>
+                        <input type="text" name="nombre" class="form-control" placeholder="Ej. Servicios de Internet" required>
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold mb-1">Clasificación NIIF por defecto</label>
+                    <select name="clasificacion_niif_defecto" id="niif_cat_select" class="form-select">
+                        <option value="Gasto Administrativo">Gasto Administrativo</option>
+                        <option value="Costo de Ventas / Servicio">Costo de Ventas / Servicio</option>
+                        <option value="Gasto de Ventas">Gasto de Ventas</option>
+                        <option value="Gasto Financiero">Gasto Financiero</option>
+                        <option value="Ingresos Actividades Ordinarias">Ingresos Actividades Ordinarias</option>
+                        <option value="Otros Ingresos Operativos">Otros Ingresos Operativos</option>
+                    </select>
+                </div>
+
+                <button type="submit" class="btn btn-success btn-touch w-100">
+                    <i class="fa-solid fa-plus me-1"></i> Agregar Categoría
+                </button>
+            </form>
+        </div>
+
+        <div class="card-panel p-3 p-md-4">
+            <h6 class="fw-bold mb-3">Categorías Activas ({{ categorias|length }})</h6>
+
+            {% if categorias %}
+            <div class="list-group list-group-flush">
+                {% for c in categorias %}
+                <div class="list-group-item px-0 d-flex justify-content-between align-items-center {{ 'opacity-50' if not c.activo else '' }}">
+                    <div>
+                        <div class="d-flex align-items-center gap-2">
+                            {% if c.tipo_movimiento == 'INGRESO' %}
+                                <span class="badge rounded-pill" style="background: var(--flow-primario-suave); color: var(--flow-primario); font-size: 0.7rem;">Ingreso</span>
+                            {% else %}
+                                <span class="badge rounded-pill bg-light text-danger border" style="font-size: 0.7rem;">Gasto</span>
+                            {% endif %}
+                            <span class="fw-semibold small text-dark">{{ c.nombre }}</span>
+                        </div>
+                        <small class="text-muted" style="font-size: 0.75rem;">{{ c.clasificacion_niif_defecto or '' }}</small>
+                    </div>
+                    <form method="POST" action="{{ url_for('finanzas.toggle_categoria', id_categoria=c.id_categoria, periodo=periodo_actual) }}">
+                        <button type="submit" class="btn btn-sm {{ 'btn-outline-success' if c.activo else 'btn-outline-secondary' }} py-0 px-2 rounded-pill" style="font-size: 0.72rem;">
+                            {{ 'Activa' if c.activo else 'Inactiva' }}
+                        </button>
+                    </form>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <div class="text-center py-4 text-muted small">
+                <p class="mb-2">Aún no tienes categorías creadas.</p>
+                <span>Usa el botón superior <strong>Precargar categorías MYPE</strong> para crear las más comunes en un clic.</span>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const tipoSelect = document.getElementById('tipo_mov_cat');
+    const niifSelect = document.getElementById('niif_cat_select');
+
+    tipoSelect.addEventListener('change', function () {
+        if (tipoSelect.value === 'INGRESO') {
+            niifSelect.value = 'Ingresos Actividades Ordinarias';
+        } else {
+            niifSelect.value = 'Gasto Administrativo';
+        }
+    });
+});
+</script>
+{% endblock %}
