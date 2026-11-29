@@ -316,10 +316,146 @@ def emitir():
 
 
 @finanzas_bp.route('/ingresos')
+def _obtener_o_crear_cliente(id_empresa, ruc_doc, razon_social):
+    ruc_limpio = (ruc_doc or '').strip()
+    nombre_limpio = (razon_social or '').strip()
+    if not ruc_limpio and not nombre_limpio:
+        return None
+
+    tercero = None
+    if ruc_limpio:
+        tercero = MypeTercero.query.filter_by(
+            id_empresa=id_empresa,
+            numero_doc=ruc_limpio
+        ).first()
+
+    if not tercero:
+        tipo_doc = '6' if len(ruc_limpio) == 11 else ('1' if len(ruc_limpio) == 8 else '0')
+        tercero = MypeTercero(
+            id_empresa=id_empresa,
+            tipo_tercero='CLIENTE',
+            tipo_doc=tipo_doc,
+            numero_doc=ruc_limpio,
+            razon_social=nombre_limpio or f"Cliente {ruc_limpio}",
+        )
+        db.session.add(tercero)
+        db.session.flush()
+    elif nombre_limpio and tercero.razon_social.startswith('Cliente '):
+        tercero.razon_social = nombre_limpio
+
+    return tercero
+
+
+@finanzas_bp.route('/ingresos', methods=['GET', 'POST'])
 def ingresos():
+    empresa = _obtener_o_crear_empresa()
+    periodo_str = request.args.get('periodo') or datetime.now().strftime('%Y-%m')
+    periodo_norm, f_inicio, f_fin = _rango_periodo(periodo_str)
+
+    if request.method == 'POST':
+        try:
+            ruc_cli = request.form.get('ruc_cliente', '').strip()
+            nombre_cli = request.form.get('razon_social_cliente', '').strip()
+            tercero = _obtener_o_crear_cliente(empresa.id_empresa, ruc_cli, nombre_cli)
+
+            fecha_emision = _fecha_segura(request.form.get('fecha_emision'))
+            estado_cobro = request.form.get('estado_cobro', 'Cobrado')
+            fecha_cobro = _fecha_segura(request.form.get('fecha_cobro')) if estado_cobro == 'Cobrado' else None
+
+            base_imp = _decimal_seguro(request.form.get('base_imponible'))
+            monto_igv = _decimal_seguro(request.form.get('monto_igv'))
+            total_ingreso = _decimal_seguro(request.form.get('total_ingreso'))
+
+            if total_ingreso == 0 and (base_imp > 0 or monto_igv > 0):
+                total_ingreso = base_imp + monto_igv
+
+            id_cat_raw = request.form.get('id_categoria')
+            id_categoria = int(id_cat_raw) if id_cat_raw and id_cat_raw.isdigit() else None
+
+            nuevo_ingreso = MypeIngreso(
+                id_empresa=empresa.id_empresa,
+                id_tercero=tercero.id_tercero if tercero else None,
+                id_categoria=id_categoria,
+                fecha_emision=fecha_emision,
+                fecha_cobro=fecha_cobro,
+                estado_cobro=estado_cobro,
+                tipo_comprobante=request.form.get('tipo_comprobante', 'Factura'),
+                serie_numero=request.form.get('serie_numero', '').strip().upper(),
+                clasificacion_niif=request.form.get('clasificacion_niif', 'Ingresos Actividades Ordinarias'),
+                moneda=request.form.get('moneda', 'PEN'),
+                tipo_cambio=_decimal_seguro(request.form.get('tipo_cambio'), '1.0000'),
+                base_imponible=base_imp,
+                monto_igv=monto_igv,
+                total_ingreso=total_ingreso,
+                medio_cobro=request.form.get('medio_cobro', 'Transferencia'),
+                observaciones=request.form.get('observaciones', '').strip(),
+            )
+            db.session.add(nuevo_ingreso)
+            db.session.commit()
+            flash('Ingreso registrado correctamente.', 'success')
+        except Exception as e:
+            db.session.rollback()
+            flash(f'Error al registrar el ingreso: {str(e)}', 'danger')
+
+        return redirect(url_for('finanzas.ingresos', periodo=periodo_norm))
+
+    lista_ingresos = MypeIngreso.query.filter(
+        MypeIngreso.id_empresa == empresa.id_empresa,
+        MypeIngreso.fecha_emision >= f_inicio,
+        MypeIngreso.fecha_emision < f_fin
+    ).order_by(MypeIngreso.fecha_emision.desc(), MypeIngreso.id_ingreso.desc()).all()
+
+    clientes = MypeTercero.query.filter_by(
+        id_empresa=empresa.id_empresa,
+        activo=True
+    ).order_by(MypeTercero.razon_social.asc()).all()
+
+    total_periodo = sum((i.total_ingreso or Decimal('0.00')) for i in lista_ingresos if i.estado_cobro != 'Anulado')
+    por_cobrar_periodo = sum(
+        (i.total_ingreso or Decimal('0.00'))
+        for i in lista_ingresos
+        if i.estado_cobro in ['Pendiente', 'Parcial']
+    )
+
+    return render_template(
+        'ingresos.html',
+        empresa=empresa,
+        periodo_actual=periodo_norm,
+        ingresos=lista_ingresos,
+        clientes=clientes,
+        total_periodo=total_periodo,
+        por_cobrar_periodo=por_cobrar_periodo,
+        hoy_str=date.today().strftime('%Y-%m-%d')
+    )
+
+
+@finanzas_bp.route('/ingresos/<int:id_ingreso>/cobrar', methods=['POST'])
+def marcar_ingreso_cobrado(id_ingreso):
     periodo_norm, _, _ = _rango_periodo(request.args.get('periodo') or datetime.now().strftime('%Y-%m'))
-    flash('El módulo de Ingresos será el siguiente en activarse.', 'info')
-    return redirect(url_for('finanzas.resumen', periodo=periodo_norm))
+    ingreso = MypeIngreso.query.get_or_404(id_ingreso)
+    try:
+        ingreso.estado_cobro = 'Cobrado'
+        ingreso.fecha_cobro = date.today()
+        db.session.commit()
+        flash('Ingreso marcado como cobrado.', 'success')
+    except Exception as e:
+        db.session.rollback()
+        flash(f'Error al actualizar estado: {str(e)}', 'danger')
+    return redirect(url_for('finanzas.ingresos', periodo=periodo_norm))
+
+
+@finanzas_bp.route('/ingresos/<int:id_ingreso>/eliminar', methods=['POST'])
+def eliminar_ingreso(id_ingreso):
+    periodo_norm, _, _ = _rango_periodo(request.args.get('periodo') or datetime.now().strftime('%Y-%m'))
+    ingreso = MypeIngreso.query.get_or_404(id_ingreso)
+    try:
+        db.session.delete(ingreso)
+        db.session.commit()
+        flash('Ingreso eliminado.', 'success')
+    except Exception as e:
+        db.session.rollback()
+        flash(f'No se pudo eliminar: {str(e)}', 'danger')
+    return redirect(url_for('finanzas.ingresos', periodo=periodo_norm))
 
 
 @finanzas_bp.route('/catalogos')
