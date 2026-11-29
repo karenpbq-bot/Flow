@@ -1,0 +1,264 @@
+{% extends 'base.html' %}
+
+{% block title %}Ingresos · Flow{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+    <div class="col-12 col-md-6">
+        <div class="card-panel p-3 d-flex justify-content-between align-items-center">
+            <div>
+                <div class="text-muted small fw-semibold">Total Ingresos ({{ periodo_actual }})</div>
+                <div class="fs-4 fw-bold" style="color: var(--flow-primario);">S/ {{ "%.2f"|format(total_periodo) }}</div>
+            </div>
+            <span class="rounded-circle d-inline-flex align-items-center justify-content-center"
+                  style="width: 44px; height: 44px; background: var(--flow-primario-suave); color: var(--flow-primario);">
+                <i class="fa-solid fa-arrow-trend-up"></i>
+            </span>
+        </div>
+    </div>
+    <div class="col-12 col-md-6">
+        <div class="card-panel p-3 d-flex justify-content-between align-items-center">
+            <div>
+                <div class="text-muted small fw-semibold">Cuentas por Cobrar ({{ periodo_actual }})</div>
+                <div class="fs-4 fw-bold text-dark">S/ {{ "%.2f"|format(por_cobrar_periodo) }}</div>
+            </div>
+            <span class="rounded-circle d-inline-flex align-items-center justify-content-center"
+                  style="width: 44px; height: 44px; background: #fef3c7; color: #b45309;">
+                <i class="fa-solid fa-hourglass-half"></i>
+            </span>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4">
+    <!-- Formulario de registro de ingreso -->
+    <div class="col-12 col-lg-5">
+        <div class="card-panel p-3 p-md-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h5 class="fw-bold mb-0">
+                    <i class="fa-solid fa-plus-circle me-1" style="color: var(--flow-primario);"></i> Registrar Ingreso
+                </h5>
+                <a href="{{ url_for('finanzas.emitir', periodo=periodo_actual) }}" class="btn btn-sm btn-outline-success rounded-pill px-3">
+                    <i class="fa-solid fa-file-invoice-dollar me-1"></i> Emitir CPE
+                </a>
+            </div>
+
+            <form method="POST" action="{{ url_for('finanzas.ingresos', periodo=periodo_actual) }}">
+                <div class="row g-2 mb-2">
+                    <div class="col-5">
+                        <label class="form-label small fw-semibold mb-1">RUC / DNI Cliente</label>
+                        <input type="text" name="ruc_cliente" id="ruc_cliente" class="form-control" maxlength="11" placeholder="20100000001">
+                    </div>
+                    <div class="col-7">
+                        <label class="form-label small fw-semibold mb-1">Razón Social / Cliente</label>
+                        <input type="text" name="razon_social_cliente" id="razon_social_cliente" class="form-control" list="listaClientes" placeholder="Nombre del cliente" required>
+                        <datalist id="listaClientes">
+                            {% for c in clientes %}
+                            <option value="{{ c.razon_social }}">{{ c.numero_doc }}</option>
+                            {% endfor %}
+                        </datalist>
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1">Documento / Sustento</label>
+                        <select name="tipo_comprobante" id="tipo_comprobante" class="form-select">
+                            <option value="Factura">Factura</option>
+                            <option value="Boleta">Boleta</option>
+                            <option value="Recibo por Honorarios">Recibo por Honorarios</option>
+                            <option value="Nota de Crédito">Nota de Crédito</option>
+                            <option value="Ingreso sin comprobante">Ingreso sin comprobante</option>
+                        </select>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1">Serie - Número</label>
+                        <input type="text" name="serie_numero" class="form-control" placeholder="F001-000045">
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1">Fecha Emisión</label>
+                        <input type="date" name="fecha_emision" class="form-control" value="{{ hoy_str }}" required>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1">Afectación IGV</label>
+                        <select id="afectacion_igv" class="form-select">
+                            <option value="gravado">Gravado (18% IGV)</option>
+                            <option value="exonerado">Exonerado / Inafecto (0%)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold mb-1">Base Imp.</label>
+                        <input type="number" step="0.01" name="base_imponible" id="base_imponible" class="form-control" placeholder="0.00">
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold mb-1">IGV (18%)</label>
+                        <input type="number" step="0.01" name="monto_igv" id="monto_igv" class="form-control" placeholder="0.00">
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold mb-1">Total</label>
+                        <input type="number" step="0.01" name="total_ingreso" id="total_ingreso" class="form-control fw-bold" placeholder="0.00" required>
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold mb-1">Moneda</label>
+                        <select name="moneda" class="form-select">
+                            <option value="PEN">PEN (S/)</option>
+                            <option value="USD">USD ($)</option>
+                        </select>
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold mb-1">Estado Cobro</label>
+                        <select name="estado_cobro" class="form-select">
+                            <option value="Cobrado">Cobrado</option>
+                            <option value="Pendiente">Por cobrar</option>
+                        </select>
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold mb-1">Medio Cobro</label>
+                        <select name="medio_cobro" class="form-select">
+                            <option value="Transferencia">Transferencia</option>
+                            <option value="Yape / Plin">Yape / Plin</option>
+                            <option value="Tarjeta">Tarjeta</option>
+                            <option value="Efectivo">Efectivo</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold mb-1">Clasificación NIIF</label>
+                    <select name="clasificacion_niif" class="form-select">
+                        <option value="Ingresos Actividades Ordinarias">Ingresos Actividades Ordinarias</option>
+                        <option value="Otros Ingresos Operativos">Otros Ingresos Operativos</option>
+                        <option value="Ingresos Financieros">Ingresos Financieros</option>
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold mb-1">Concepto / Observaciones</label>
+                    <input type="text" name="observaciones" class="form-control" placeholder="Detalle del servicio o venta">
+                </div>
+
+                <button type="submit" class="btn btn-success w-100 btn-touch">
+                    <i class="fa-solid fa-check me-1"></i> Guardar Ingreso
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Listado de Ingresos del Periodo -->
+    <div class="col-12 col-lg-7">
+        <div class="card-panel p-3 p-md-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h5 class="fw-bold mb-0">Ingresos registrados ({{ ingresos|length }})</h5>
+                <span class="badge rounded-pill px-3 py-2" style="background: var(--flow-primario-suave); color: var(--flow-primario);">
+                    Periodo {{ periodo_actual }}
+                </span>
+            </div>
+
+            {% if ingresos %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light small text-muted">
+                        <tr>
+                            <th>Fecha</th>
+                            <th>Cliente / Documento</th>
+                            <th class="text-end">IGV</th>
+                            <th class="text-end">Total</th>
+                            <th>Cobro</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for i in ingresos %}
+                        <tr>
+                            <td class="small text-nowrap">{{ i.fecha_emision.strftime('%d/%m/%Y') }}</td>
+                            <td>
+                                <div class="fw-semibold text-dark small">
+                                    {{ i.tercero.razon_social if i.tercero else 'Cliente varios' }}
+                                </div>
+                                <div class="text-muted" style="font-size: 0.78rem;">
+                                    {{ i.tipo_comprobante }} {{ i.serie_numero or '' }}
+                                    {% if i.observaciones %} · {{ i.observaciones }}{% endif %}
+                                </div>
+                            </td>
+                            <td class="text-end small text-muted">
+                                {{ "%.2f"|format(i.monto_igv or 0) }}
+                            </td>
+                            <td class="text-end fw-bold text-dark text-nowrap">
+                                {{ 'US$' if i.moneda == 'USD' else 'S/' }} {{ "%.2f"|format(i.total_ingreso or 0) }}
+                            </td>
+                            <td>
+                                {% if i.estado_cobro == 'Cobrado' %}
+                                    <span class="badge rounded-pill" style="background: var(--flow-primario-suave); color: var(--flow-primario);">Cobrado</span>
+                                {% else %}
+                                    <form method="POST" action="{{ url_for('finanzas.marcar_ingreso_cobrado', id_ingreso=i.id_ingreso, periodo=periodo_actual) }}" class="d-inline">
+                                        <button type="submit" class="btn btn-sm btn-warning py-0 px-2 rounded-pill" style="font-size: 0.75rem;" title="Clic para marcar como cobrado">
+                                            {{ i.estado_cobro }} · Cobrar
+                                        </button>
+                                    </form>
+                                {% endif %}
+                            </td>
+                            <td class="text-end">
+                                <form method="POST" action="{{ url_for('finanzas.eliminar_ingreso', id_ingreso=i.id_ingreso, periodo=periodo_actual) }}"
+                                      onsubmit="return confirm('¿Eliminar este registro de ingreso?');">
+                                    <button type="submit" class="btn btn-sm btn-link text-danger p-0" title="Eliminar">
+                                        <i class="fa-solid fa-trash-can"></i>
+                                    </button>
+                                </form>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="text-center py-5 text-muted">
+                <i class="fa-solid fa-coins fa-2x mb-2 opacity-50"></i>
+                <p class="mb-0">No hay ingresos registrados en {{ periodo_actual }}.</p>
+                <small>Registra tus facturas emitidas, cobranzas u otros ingresos del mes.</small>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const baseInput = document.getElementById('base_imponible');
+    const igvInput = document.getElementById('monto_igv');
+    const totalInput = document.getElementById('total_ingreso');
+    const afectacionSelect = document.getElementById('afectacion_igv');
+
+    totalInput.addEventListener('input', function () {
+        const total = parseFloat(totalInput.value);
+        if (isNaN(total) || total <= 0) return;
+
+        if (afectacionSelect.value === 'gravado') {
+            const base = total / 1.18;
+            const igv = total - base;
+            baseInput.value = base.toFixed(2);
+            igvInput.value = igv.toFixed(2);
+        } else {
+            baseInput.value = total.toFixed(2);
+            igvInput.value = '0.00';
+        }
+    });
+
+    afectacionSelect.addEventListener('change', function () {
+        if (totalInput.value) {
+            totalInput.dispatchEvent(new Event('input'));
+        }
+    });
+});
+</script>
+{% endblock %}
