@@ -308,11 +308,161 @@ def eliminar_gasto(id_gasto):
     return redirect(url_for('finanzas.gastos', periodo=periodo_norm))
 
 
-@finanzas_bp.route('/emitir')
+def _siguiente_correlativo(id_empresa, serie):
+    ultimo = (
+        MypeComprobante.query.filter_by(id_empresa=id_empresa, serie=serie)
+        .order_by(MypeComprobante.correlativo.desc())
+        .first()
+    )
+    return (ultimo.correlativo + 1) if ultimo else 1
+
+
+@finanzas_bp.route('/emitir', methods=['GET', 'POST'])
 def emitir():
+    empresa = _obtener_o_crear_empresa()
+    periodo_str = request.args.get('periodo') or datetime.now().strftime('%Y-%m')
+    periodo_norm, f_inicio, f_fin = _rango_periodo(periodo_str)
+
+    series_map = {
+        'Factura': empresa.serie_factura or 'F001',
+        'Boleta': empresa.serie_boleta or 'B001',
+        'Nota de Crédito Factura': empresa.serie_nc_factura or 'FC01',
+        'Nota de Crédito Boleta': empresa.serie_nc_boleta or 'BC01',
+    }
+    correlativos_siguientes = {
+        tipo: _siguiente_correlativo(empresa.id_empresa, serie)
+        for tipo, serie in series_map.items()
+    }
+
+    if request.method == 'POST':
+        try:
+            tipo_comp = request.form.get('tipo_comprobante', 'Factura')
+            serie = request.form.get('serie', '').strip().upper() or series_map.get(tipo_comp, 'F001')
+            correlativo = _siguiente_correlativo(empresa.id_empresa, serie)
+
+            ruc_cli = request.form.get('ruc_cliente', '').strip()
+            nombre_cli = request.form.get('razon_social_cliente', '').strip()
+
+            if tipo_comp == 'Factura' and len(ruc_cli) != 11:
+                flash('Para emitir una Factura electrónica es obligatorio ingresar un RUC válido de 11 dígitos.', 'warning')
+                return redirect(url_for('finanzas.emitir', periodo=periodo_norm))
+
+            tercero = _obtener_o_crear_cliente(empresa.id_empresa, ruc_cli, nombre_cli)
+            fecha_emision = _fecha_segura(request.form.get('fecha_emision'))
+            moneda = request.form.get('moneda', 'PEN')
+            tipo_cambio = _decimal_seguro(request.form.get('tipo_cambio'), '1.0000')
+
+            afectacion = request.form.get('afectacion_igv', 'gravado')
+            op_gravadas = _decimal_seguro(request.form.get('op_gravadas'))
+            op_exoneradas = _decimal_seguro(request.form.get('op_exoneradas'))
+            op_inafectas = _decimal_seguro(request.form.get('op_inafectas'))
+            monto_igv = _decimal_seguro(request.form.get('monto_igv'))
+            importe_total = _decimal_seguro(request.form.get('importe_total'))
+
+            if afectacion == 'gravado' and op_gravadas == 0 and importe_total > 0:
+                op_gravadas = (importe_total / Decimal('1.18')).quantize(Decimal('0.01'))
+                monto_igv = (importe_total - op_gravadas).quantize(Decimal('0.01'))
+            elif afectacion == 'exonerado' and op_exoneradas == 0 and importe_total > 0:
+                op_exoneradas = importe_total
+                monto_igv = Decimal('0.00')
+
+            estado_sunat = 'Aceptado (Beta)' if (empresa.sunat_modo or 'BETA') == 'BETA' else 'Pendiente envío'
+            observaciones = request.form.get('observaciones', '').strip()
+
+            nuevo_comp = MypeComprobante(
+                id_empresa=empresa.id_empresa,
+                id_tercero=tercero.id_tercero if tercero else None,
+                tipo_comprobante=tipo_comp,
+                serie=serie,
+                correlativo=correlativo,
+                fecha_emision=fecha_emision,
+                moneda=moneda,
+                tipo_cambio=tipo_cambio,
+                op_gravadas=op_gravadas,
+                op_exoneradas=op_exoneradas,
+                op_inafectas=op_inafectas,
+                monto_igv=monto_igv,
+                importe_total=importe_total,
+                estado_sunat=estado_sunat,
+                observaciones=observaciones,
+            )
+            db.session.add(nuevo_comp)
+            db.session.flush()
+
+            # Sincronización automática con el libro de Ingresos
+            estado_cobro = request.form.get('estado_cobro', 'Pendiente')
+            medio_cobro = request.form.get('medio_cobro', 'Transferencia')
+            serie_numero_str = f"{serie}-{correlativo:06d}"
+
+            signo = Decimal('-1.00') if 'Nota de Crédito' in tipo_comp else Decimal('1.00')
+            base_ingreso = (op_gravadas + op_exoneradas + op_inafectas) * signo
+
+            ingreso_vinculado = MypeIngreso(
+                id_empresa=empresa.id_empresa,
+                id_tercero=tercero.id_tercero if tercero else None,
+                id_comprobante=nuevo_comp.id_comprobante,
+                fecha_emision=fecha_emision,
+                fecha_cobro=fecha_emision if estado_cobro == 'Cobrado' else None,
+                estado_cobro=estado_cobro,
+                tipo_comprobante=tipo_comp,
+                serie_numero=serie_numero_str,
+                clasificacion_niif='Ingresos Actividades Ordinarias',
+                moneda=moneda,
+                tipo_cambio=tipo_cambio,
+                base_imponible=base_ingreso,
+                monto_igv=monto_igv * signo,
+                total_ingreso=importe_total * signo,
+                medio_cobro=medio_cobro,
+                observaciones=observaciones,
+            )
+            db.session.add(ingreso_vinculado)
+            db.session.commit()
+
+            flash(f'Comprobante {serie_numero_str} emitido y registrado automáticamente en Ingresos.', 'success')
+        except Exception as e:
+            db.session.rollback()
+            flash(f'Error al emitir comprobante: {str(e)}', 'danger')
+
+        return redirect(url_for('finanzas.emitir', periodo=periodo_norm))
+
+    comprobantes = MypeComprobante.query.filter(
+        MypeComprobante.id_empresa == empresa.id_empresa,
+        MypeComprobante.fecha_emision >= f_inicio,
+        MypeComprobante.fecha_emision < f_fin
+    ).order_by(MypeComprobante.fecha_emision.desc(), MypeComprobante.id_comprobante.desc()).all()
+
+    clientes = MypeTercero.query.filter_by(
+        id_empresa=empresa.id_empresa,
+        activo=True
+    ).order_by(MypeTercero.razon_social.asc()).all()
+
+    return render_template(
+        'emitir.html',
+        empresa=empresa,
+        periodo_actual=periodo_norm,
+        comprobantes=comprobantes,
+        clientes=clientes,
+        series_map=series_map,
+        correlativos_siguientes=correlativos_siguientes,
+        hoy_str=date.today().strftime('%Y-%m-%d')
+    )
+
+
+@finanzas_bp.route('/emitir/<int:id_comprobante>/anular', methods=['POST'])
+def anular_comprobante(id_comprobante):
     periodo_norm, _, _ = _rango_periodo(request.args.get('periodo') or datetime.now().strftime('%Y-%m'))
-    flash('El módulo Emitir comprobante está en preparación.', 'info')
-    return redirect(url_for('finanzas.resumen', periodo=periodo_norm))
+    comp = MypeComprobante.query.get_or_404(id_comprobante)
+    try:
+        comp.estado_sunat = 'Anulado'
+        ingreso_rel = MypeIngreso.query.filter_by(id_comprobante=comp.id_comprobante).first()
+        if ingreso_rel:
+            ingreso_rel.estado_cobro = 'Anulado'
+        db.session.commit()
+        flash(f'Comprobante {comp.serie}-{comp.correlativo:06d} anulado en SUNAT e Ingresos.', 'success')
+    except Exception as e:
+        db.session.rollback()
+        flash(f'Error al anular comprobante: {str(e)}', 'danger')
+    return redirect(url_for('finanzas.emitir', periodo=periodo_norm))
 
 
 @finanzas_bp.route('/ingresos')
