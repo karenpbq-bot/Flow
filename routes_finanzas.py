@@ -465,7 +465,6 @@ def anular_comprobante(id_comprobante):
     return redirect(url_for('finanzas.emitir', periodo=periodo_norm))
 
 
-@finanzas_bp.route('/ingresos')
 def _obtener_o_crear_cliente(id_empresa, ruc_doc, razon_social):
     ruc_limpio = (ruc_doc or '').strip()
     nombre_limpio = (razon_social or '').strip()
