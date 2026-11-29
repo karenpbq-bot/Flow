@@ -607,11 +607,136 @@ def eliminar_ingreso(id_ingreso):
     return redirect(url_for('finanzas.ingresos', periodo=periodo_norm))
 
 
-@finanzas_bp.route('/catalogos')
+@finanzas_bp.route('/catalogos', methods=['GET', 'POST'])
 def catalogos():
+    empresa = _obtener_o_crear_empresa()
     periodo_norm, _, _ = _rango_periodo(request.args.get('periodo') or datetime.now().strftime('%Y-%m'))
-    flash('El módulo de Catálogos está en preparación.', 'info')
-    return redirect(url_for('finanzas.resumen', periodo=periodo_norm))
+
+    if request.method == 'POST':
+        accion = request.form.get('accion', '')
+        try:
+            if accion == 'nuevo_tercero':
+                tipo_doc = request.form.get('tipo_doc', '6').strip()
+                numero_doc = request.form.get('numero_doc', '').strip()
+                razon_social = request.form.get('razon_social', '').strip()
+
+                if not razon_social:
+                    flash('La razón social o nombre del tercero es obligatorio.', 'warning')
+                    return redirect(url_for('finanzas.catalogos', periodo=periodo_norm))
+
+                nuevo_t = MypeTercero(
+                    id_empresa=empresa.id_empresa,
+                    tipo_tercero=request.form.get('tipo_tercero', 'CLIENTE'),
+                    tipo_doc=tipo_doc,
+                    numero_doc=numero_doc,
+                    razon_social=razon_social,
+                    direccion=request.form.get('direccion', '').strip(),
+                    correo=request.form.get('correo', '').strip(),
+                    telefono=request.form.get('telefono', '').strip(),
+                    activo=True,
+                )
+                db.session.add(nuevo_t)
+                db.session.commit()
+                flash('Cliente/Proveedor registrado correctamente.', 'success')
+
+            elif accion == 'nueva_categoria':
+                nombre_cat = request.form.get('nombre', '').strip()
+                if not nombre_cat:
+                    flash('El nombre de la categoría es obligatorio.', 'warning')
+                    return redirect(url_for('finanzas.catalogos', periodo=periodo_norm))
+
+                nueva_c = MypeCategoria(
+                    id_empresa=empresa.id_empresa,
+                    tipo_movimiento=request.form.get('tipo_movimiento', 'GASTO'),
+                    nombre=nombre_cat,
+                    clasificacion_niif_defecto=request.form.get('clasificacion_niif_defecto', 'Gasto Administrativo'),
+                    activo=True,
+                )
+                db.session.add(nueva_c)
+                db.session.commit()
+                flash('Categoría registrada correctamente.', 'success')
+
+            elif accion == 'precargar_categorias':
+                existentes = {
+                    (c.tipo_movimiento, c.nombre.lower())
+                    for c in MypeCategoria.query.filter_by(id_empresa=empresa.id_empresa).all()
+                }
+                base_mype = [
+                    ('INGRESO', 'Servicios Profesionales / Consultoría', 'Ingresos Actividades Ordinarias'),
+                    ('INGRESO', 'Venta de Mercadería / Productos', 'Ingresos Actividades Ordinarias'),
+                    ('INGRESO', 'Otros Ingresos Operativos', 'Otros Ingresos Operativos'),
+                    ('GASTO', 'Alquiler de Local / Oficina', 'Gasto Administrativo'),
+                    ('GASTO', 'Servicios Básicos (Luz, Agua, Internet)', 'Gasto Administrativo'),
+                    ('GASTO', 'Honorarios Profesionales y Contabilidad', 'Gasto Administrativo'),
+                    ('GASTO', 'Útiles de Oficina y Suministros', 'Gasto Administrativo'),
+                    ('GASTO', 'Insumos y Costo de Producción', 'Costo de Ventas / Servicio'),
+                    ('GASTO', 'Movilidad, Combustible y Viáticos', 'Gasto de Ventas'),
+                    ('GASTO', 'Publicidad y Marketing Digital', 'Gasto de Ventas'),
+                    ('GASTO', 'Comisiones y Gastos Bancarios', 'Gasto Financiero'),
+                ]
+                agregadas = 0
+                for tipo_m, nom, niif in base_mype:
+                    if (tipo_m, nom.lower()) not in existentes:
+                        db.session.add(MypeCategoria(
+                            id_empresa=empresa.id_empresa,
+                            tipo_movimiento=tipo_m,
+                            nombre=nom,
+                            clasificacion_niif_defecto=niif,
+                            activo=True,
+                        ))
+                        agregadas += 1
+                db.session.commit()
+                flash(f'Se agregaron {agregadas} categorías sugeridas para MYPE.', 'success')
+
+        except Exception as e:
+            db.session.rollback()
+            flash(f'Error al guardar en catálogos: {str(e)}', 'danger')
+
+        return redirect(url_for('finanzas.catalogos', periodo=periodo_norm))
+
+    terceros = MypeTercero.query.filter_by(
+        id_empresa=empresa.id_empresa
+    ).order_by(MypeTercero.activo.desc(), MypeTercero.razon_social.asc()).all()
+
+    categorias = MypeCategoria.query.filter_by(
+        id_empresa=empresa.id_empresa
+    ).order_by(MypeCategoria.tipo_movimiento.asc(), MypeCategoria.nombre.asc()).all()
+
+    return render_template(
+        'catalogos.html',
+        empresa=empresa,
+        periodo_actual=periodo_norm,
+        terceros=terceros,
+        categorias=categorias,
+    )
+
+
+@finanzas_bp.route('/catalogos/tercero/<int:id_tercero>/toggle', methods=['POST'])
+def toggle_tercero(id_tercero):
+    periodo_norm, _, _ = _rango_periodo(request.args.get('periodo') or datetime.now().strftime('%Y-%m'))
+    tercero = MypeTercero.query.get_or_404(id_tercero)
+    try:
+        tercero.activo = not tercero.activo
+        db.session.commit()
+        flash(f'Estado de "{tercero.razon_social}" actualizado.', 'success')
+    except Exception as e:
+        db.session.rollback()
+        flash(f'Error al actualizar tercero: {str(e)}', 'danger')
+    return redirect(url_for('finanzas.catalogos', periodo=periodo_norm))
+
+
+@finanzas_bp.route('/catalogos/categoria/<int:id_categoria>/toggle', methods=['POST'])
+def toggle_categoria(id_categoria):
+    periodo_norm, _, _ = _rango_periodo(request.args.get('periodo') or datetime.now().strftime('%Y-%m'))
+    cat = MypeCategoria.query.get_or_404(id_categoria)
+    try:
+        cat.activo = not cat.activo
+        db.session.commit()
+        flash(f'Estado de categoría "{cat.nombre}" actualizado.', 'success')
+    except Exception as e:
+        db.session.rollback()
+        flash(f'Error al actualizar categoría: {str(e)}', 'danger')
+    return redirect(url_for('finanzas.catalogos', periodo=periodo_norm))
 
 
 @finanzas_bp.route('/configuracion', methods=['GET', 'POST'])
